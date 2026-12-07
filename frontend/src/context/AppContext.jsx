@@ -7,6 +7,16 @@ import { ALL_TREINOS } from "../data/defaultTreinos";
 const AppContext = createContext(null);
 export const useApp = () => useContext(AppContext);
 
+// Mescla um exercício salvo (localStorage/nuvem) com o banco do app. Para exercícios padrão,
+// images e videoId vêm SEMPRE do banco: o banco inteiro é persistido a cada alteração e, sem isso,
+// uma cópia antiga esconderia melhorias de mídia publicadas no app. Mídia personalizada pelo
+// usuário fica em userImages/userVideos, que têm prioridade na exibição.
+function mergeWithDefault(id, data) {
+  const def = EXERCISE_DB_DEFAULT[id];
+  if (!def) return data;
+  return { ...def, ...data, images: def.images, videoId: def.videoId };
+}
+
 export function AppProvider({ children }) {
   const [page, setPage] = useState("treinos");
   const [tab, setTab] = useState("A");
@@ -19,11 +29,8 @@ export function AppProvider({ children }) {
   const [exDb, setExDb] = useState(() => {
     const saved = LS.get("tm7-exdb", null);
     if (!saved) return EXERCISE_DB_DEFAULT;
-    // Deep merge: preserve images/videoId/steps from defaults when saved data lacks them
     const merged = { ...EXERCISE_DB_DEFAULT };
-    for (const [id, data] of Object.entries(saved)) {
-      merged[id] = { ...(EXERCISE_DB_DEFAULT[id] || {}), ...data };
-    }
+    for (const [id, data] of Object.entries(saved)) merged[id] = mergeWithDefault(id, data);
     return merged;
   });
   const [userImages, setUserImages] = useState(() => LS.get("tm7-imgs", {}));
@@ -83,13 +90,9 @@ export function AppProvider({ children }) {
       if (!cloudData) return;
       if (cloudData.exdb) setExDb(p => {
         const merged = { ...EXERCISE_DB_DEFAULT };
-        for (const [id, data] of Object.entries(cloudData.exdb)) {
-          merged[id] = { ...(EXERCISE_DB_DEFAULT[id] || {}), ...data };
-        }
+        for (const [id, data] of Object.entries(cloudData.exdb)) merged[id] = mergeWithDefault(id, data);
         // Local state on top (highest priority)
-        for (const [id, data] of Object.entries(p)) {
-          merged[id] = { ...(merged[id] || {}), ...data };
-        }
+        for (const [id, data] of Object.entries(p)) merged[id] = mergeWithDefault(id, { ...(merged[id] || {}), ...data });
         return merged;
       });
       if (cloudData.treinos) setAllTreinos(() => {
