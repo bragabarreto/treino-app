@@ -81,7 +81,7 @@ app.post("/api/ai/search", async (req, res) => {
 
     res.json({ text });
   } catch (err) {
-    console.error("[/api/ai/search]", err.message);
+    console.error("[/api/ai/search]", err.status || "", err.message);
     res.status(500).json({ error: err.message });
   }
 });

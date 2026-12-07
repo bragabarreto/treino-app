@@ -138,7 +138,13 @@ export default function ManagePersonalModal({ allTreinos, exDb, onAddExercise, o
       setCreating({ done, total: newKeys.length, name: ex.name });
       let created;
       try {
-        created = await createExerciseWithAI(ex.name, { bloco: bl.nome, label: importPreview.label }, dbLocal);
+        try {
+          created = await createExerciseWithAI(ex.name, { bloco: bl.nome, label: importPreview.label }, dbLocal);
+        } catch {
+          // Falhas da API costumam ser transitórias (timeout da busca web): uma segunda tentativa após breve pausa
+          await new Promise(r => setTimeout(r, 2500));
+          created = await createExerciseWithAI(ex.name, { bloco: bl.nome, label: importPreview.label }, dbLocal);
+        }
       } catch (e) {
         errors.push(`${ex.name}: ${e.message}`);
         // Fallback: registra o exercício com o nome do personal, sem descrição (pode enriquecer depois)
@@ -216,6 +222,11 @@ export default function ManagePersonalModal({ allTreinos, exDb, onAddExercise, o
         {/* ── LIST VIEW ─────────────────────────────────────────────────── */}
         {view === "list" && (
           <>
+            {importError && (
+              <div style={{ background:"rgba(239,68,68,.06)",border:"1px solid rgba(239,68,68,.2)",borderRadius:9,padding:"9px 12px",color:"#fca5a5",fontSize:".74rem",marginBottom:10 }}>
+                {importError}
+              </div>
+            )}
             {personalKeys.map(k => {
               const t = workouts[k];
               const color = getPColor(k);
