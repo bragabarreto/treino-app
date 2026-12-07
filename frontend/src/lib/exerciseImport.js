@@ -10,17 +10,25 @@ import { slugify } from "./helpers";
 
 const STOP = new Set(["com","de","da","do","das","dos","na","no","nas","nos","em","e","a","o","as","os","para","um","uma","the","with","on","in","ao","à"]);
 // Sinônimos de equipamento (após singularização)
-const ALIAS = { haltere:"halter", dumbbell:"halter", polia:"cabo", pulley:"cabo", machine:"maquina", barbell:"barra", kb:"kettlebell", elastico:"banda", miniband:"banda" };
+// Inclui abreviações comuns em fichas de personal: H = halteres, W = barra EZ,
+// unil. = unilateral, graviton = gravitron, abdutora/adutora = abdução/adução, OHS = overhead squat
+const ALIAS = {
+  haltere:"halter", dumbbell:"halter", h:"halter", polia:"cabo", pulley:"cabo", machine:"maquina", barbell:"barra",
+  kb:"kettlebell", elastico:"banda", miniband:"banda", w:"ez", unil:"unilateral", bil:"bilateral", alt:"alternado",
+  graviton:"gravitron", abdutora:"abducao", adutora:"aducao", climber:"alpinista", ohs:"overhead",
+};
 
 export function normalizeTokens(str) {
   return String(str || "")
     .toLowerCase()
     .normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .replace(/\b([a-z])\.(?=\s*[a-z]\b)/g, "$1")   // siglas com ponto: "o.h.s" → "ohs", "p.n" → "pn"
     .replace(/[^a-z0-9]+/g, " ")
     .split(" ")
     .filter(t => t && !STOP.has(t))
     .map(t => (t.length > 3 && t.endsWith("s") ? t.slice(0, -1) : t))
-    .map(t => ALIAS[t] || t);
+    .map(t => ALIAS[t] || t)
+    .filter(t => t.length > 1);                     // letras soltas sem significado ("p", "n") são ruído
 }
 
 function dice(a, b) {
@@ -43,10 +51,11 @@ function similarity(tokA, tokB) {
   return 0.6 * td + 0.4 * bd;
 }
 
-// Variantes do nome do banco: completo, sem parêntese, só o parêntese, e o id
+// Variantes do nome do banco: completo, com equipamento, sem parêntese, só o parêntese, e o id
 function dbVariants(id, ex) {
   const name = ex?.name || "";
   const out = [name, id.replace(/-/g, " ")];
+  if (ex?.equipment) out.push(`${name} ${ex.equipment}`);
   const noParen = name.replace(/\([^)]*\)/g, " ").trim();
   if (noParen && noParen !== name) out.push(noParen);
   const paren = name.match(/\(([^)]*)\)/);
