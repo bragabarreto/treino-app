@@ -11,11 +11,11 @@ export async function callAI(messages, maxTokens = 1000) {
 }
 
 // ─── AI CALL COM WEB SEARCH ───────────────────────────────────────────────────
-export async function callAIWithSearch(messages) {
+export async function callAIWithSearch(messages, { model, maxTokens } = {}) {
   const res = await fetch("/api/ai/search", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messages }),
+    body: JSON.stringify({ messages, ...(model && { model }), ...(maxTokens && { max_tokens: maxTokens }) }),
   });
   const d = await res.json();
   if (d.error) throw new Error(d.error);
@@ -74,6 +74,18 @@ export async function searchExerciseImages(exId, exDbRef) {
   });
   const d = await res.json();
   return (d.urls || []).map(u => (typeof u === "string" ? u : u.url)).filter(Boolean);
+}
+
+// ─── BUSCA COMPLETA DE MÍDIA (imagens + vídeos) para um exercício ─────────────
+export async function searchExerciseMedia({ exName, muscles = [], category = "" }) {
+  const res = await fetch("/api/images/exercise", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ exName, muscles, category }),
+  });
+  const d = await res.json();
+  if (d.error) throw new Error(d.error);
+  return { images: d.images || [], videos: d.videos || [] };
 }
 
 // ─── CONNECTION TEST ──────────────────────────────────────────────────────────

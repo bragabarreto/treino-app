@@ -1,5 +1,6 @@
 // Vercel Serverless Function — todas as rotas /api/*
 import Anthropic from "@anthropic-ai/sdk";
+import { findExerciseMedia } from "./_lib/exerciseMedia.js";
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
@@ -62,180 +63,15 @@ export default async function handler(req, res) {
     }
   }
 
-  // ─── BUSCA DE IMAGENS E VÍDEOS — Google (PT-BR) + YouTube Brasil ────────────
+  // ─── BUSCA DE IMAGENS E VÍDEOS — módulo compartilhado (api/_lib/exerciseMedia.js) ──
   if (req.method === "POST" && path === "/images/exercise") {
-    const { exId, exName, muscles = [], category = "" } = req.body;
+    const { exName, muscles = [], category = "" } = req.body;
     if (!exName) return json(res, { error: "exName obrigatório" }, 400);
-
-    const GKEY = process.env.GOOGLE_API_KEY;
-    const GCSE = process.env.GOOGLE_CSE_ID;
-
-    // Sites brasileiros e especializados em musculação/fitness
-    const SITES_BR = [
-      "musculacao.net",
-      "hipertrofia.org",
-      "treinoeperformance.com.br",
-      "dicasdemusculacao.net",
-      "dicasdemusculacao.com",
-      "maisesporte.com.br",
-      "treinemuito.com",
-      "gironoticias.com.br",
-      "vigorefit.com.br",
-      "educacaofisica.com.br",
-      "bodybuilding.com.br",
-      "bodybuilding.com",
-      "umcorpoperfeito.com.br",
-      "atleta.com.br",
-      "acefitness.org",
-    ];
-    const siteFilter = SITES_BR.map(s => `site:${s}`).join(" OR ");
-
-    // 1. Claude gera terminologia brasileira precisa para o exercício
-    let termos = { imagem: [], youtube: "" };
     try {
-      const termResp = await anthropic.messages.create({
-        model: "claude-haiku-4-5-20251001",
-        max_tokens: 300,
-        messages: [{
-          role: "user",
-          content: `Você é especialista em musculação e fitness brasileiro.
-
-Exercício: "${exName}"
-Músculos: ${muscles.slice(0,3).join(", ")}
-Categoria: ${category}
-
-Sua tarefa: gerar termos de busca em PORTUGUÊS BRASILEIRO que um brasileiro usaria para procurar FOTOS e VÍDEOS deste exercício em sites de musculação.
-
-Regras:
-- Use o nome popular brasileiro do exercício (como é chamado nas academias do Brasil)
-- Inclua palavras como: execução, como fazer, musculação, treino, técnica
-- Os termos de imagem devem encontrar FOTOS DE PESSOAS fazendo o exercício
-- O termo do YouTube deve encontrar VÍDEOS TUTORIAIS em português
-
-Retorne APENAS JSON válido:
-{
-  "nomeBR": "nome como é chamado nas academias brasileiras",
-  "termosImagem": [
-    "nomeBR musculação execução",
-    "nomeBR como fazer técnica"
-  ],
-  "terminoYoutube": "como fazer nomeBR musculação execução correta"
-}`
-        }]
-      });
-      const txt = termResp.content.filter(b=>b.type==="text").map(b=>b.text).join("");
-      const s = txt.indexOf("{"), e2 = txt.lastIndexOf("}");
-      if (s !== -1) {
-        const p = JSON.parse(txt.slice(s, e2+1));
-        termos.imagem = p.termosImagem || [];
-        termos.youtube = p.terminoYoutube || "";
-        termos.nomeBR = p.nomeBR || exName;
-      }
-    } catch(_) {}
-    // Fallback se Claude falhar
-    if (!termos.imagem.length) {
-      termos.imagem = [`${exName} musculação execução`, `${exName} como fazer academia`];
-      termos.youtube = `como fazer ${exName} musculação`;
-      termos.nomeBR = exName;
+      return json(res, await findExerciseMedia(anthropic, { exName, muscles, category }));
+    } catch (e) {
+      return json(res, { error: e.message }, 500);
     }
-
-    const images = [];
-    const videos = [];
-
-    // Função auxiliar para busca no Google Images
-    async function googleImageSearch(query, extraParams = "") {
-      if (!GKEY || !GCSE) return;
-      try {
-        // gl=br → resultados do Brasil | hl=pt-BR → interface português | SEM restrição de licença CC
-        const url = `https://www.googleapis.com/customsearch/v1?key=${GKEY}&cx=${GCSE}&searchType=image&q=${encodeURIComponent(query)}&num=8&imgType=photo&safe=active&gl=br&hl=pt-BR${extraParams}`;
-        const r = await fetch(url);
-        const d = await r.json();
-        (d.items || []).forEach(item => {
-          // Evitar duplicatas por URL
-          if (!images.find(i => i.url === item.link) && images.length < 12) {
-            images.push({
-              url: item.link,
-              thumb: item.image?.thumbnailLink || item.link,
-              source: item.displayLink || "Google",
-              title: item.title,
-            });
-          }
-        });
-      } catch(_) {}
-    }
-
-    // 2. PASSO 1: Busca nos sites especializados brasileiros
-    const termoPrincipal = termos.imagem[0] || exName;
-    await googleImageSearch(`${termoPrincipal} (${siteFilter})`);
-
-    // 3. PASSO 2: Se poucos resultados, busca ampla no Brasil (gl=br)
-    if (images.length < 5) {
-      await googleImageSearch(termoPrincipal);
-    }
-
-    // 4. PASSO 3: Termo alternativo, ainda no Brasil
-    if (images.length < 6 && termos.imagem[1]) {
-      await googleImageSearch(termos.imagem[1]);
-    }
-
-    // 5. YouTube — busca em português com foco no Brasil
-    if (GKEY) {
-      const ytQuery = termos.youtube || `como fazer ${exName} musculação`;
-      try {
-        // regionCode=BR → vídeos brasileiros | relevanceLanguage=pt → prioriza português
-        const ytUrl = `https://www.googleapis.com/youtube/v3/search?key=${GKEY}&q=${encodeURIComponent(ytQuery)}&type=video&part=snippet&maxResults=6&videoEmbeddable=true&relevanceLanguage=pt&regionCode=BR&order=relevance`;
-        const yr = await fetch(ytUrl);
-        const yd = await yr.json();
-        (yd.items || []).forEach(item => {
-          if (item.id?.videoId) {
-            videos.push({
-              videoId: item.id.videoId,
-              title: item.snippet?.title,
-              channel: item.snippet?.channelTitle,
-              thumb: item.snippet?.thumbnails?.medium?.url || item.snippet?.thumbnails?.default?.url,
-            });
-          }
-        });
-        // Se poucos resultados BR, busca sem regionCode
-        if (videos.length < 3) {
-          const ytUrl2 = `https://www.googleapis.com/youtube/v3/search?key=${GKEY}&q=${encodeURIComponent(ytQuery)}&type=video&part=snippet&maxResults=6&videoEmbeddable=true&relevanceLanguage=pt&order=relevance`;
-          const yr2 = await fetch(ytUrl2);
-          const yd2 = await yr2.json();
-          (yd2.items || []).forEach(item => {
-            if (item.id?.videoId && !videos.find(v => v.videoId === item.id.videoId)) {
-              videos.push({
-                videoId: item.id.videoId,
-                title: item.snippet?.title,
-                channel: item.snippet?.channelTitle,
-                thumb: item.snippet?.thumbnails?.medium?.url || item.snippet?.thumbnails?.default?.url,
-              });
-            }
-          });
-        }
-      } catch(_) {}
-    }
-
-    // 6. Complementar imagens com YouTube thumbnails dos videos encontrados
-    if (images.length < 4 && videos.length > 0) {
-      videos.forEach(v => {
-        if (images.length < 9 && !images.find(i => i.url.includes(v.videoId))) {
-          images.push({
-            url: `https://img.youtube.com/vi/${v.videoId}/maxresdefault.jpg`,
-            thumb: `https://img.youtube.com/vi/${v.videoId}/hqdefault.jpg`,
-            source: "YouTube",
-            title: v.title,
-          });
-        }
-      });
-    }
-
-    return json(res, {
-      images: images.slice(0, 9),
-      videos: videos.slice(0, 6),
-      terms: termos.imagem,
-      nomeBR: termos.nomeBR,
-      urls: images.slice(0, 6).map(i => ({ url: i.url, thumb: i.thumb, source: i.source })),
-    });
   }
 
   // ─── POST /api/treinos/update ─────────────────────────────────────────────
@@ -352,29 +188,24 @@ Retorne APENAS JSON:
   }
 
   // ─── POST /api/treinos/parse-personal ────────────────────────────────────────
-  // Extrai estrutura de treino a partir de foto ou texto (visão AI)
+  // Extrai estrutura de treino a partir de foto ou texto (visão AI).
+  // NÃO mapeia para o banco: devolve os nomes exatamente como o personal escreveu.
+  // O matching com o banco é feito no frontend (lib/exerciseImport.js).
   if (req.method === "POST" && path === "/treinos/parse-personal") {
-    const { image, text, exerciseDb } = req.body;
+    const { image, text } = req.body;
     if (!image && !text) return json(res, { error: "image ou text obrigatório" }, 400);
 
-    const availableExercises = Object.entries(exerciseDb || {})
-      .slice(0, 120)
-      .map(([id, ex]) => `${id}: ${ex.name} (${(ex.muscles || []).join(", ")})`)
-      .join("\n");
-
-    const textPrompt = `Analise o treino abaixo e extraia sua estrutura completa em formato JSON.
+    const textPrompt = `Analise o treino abaixo (ficha de personal trainer) e extraia sua estrutura completa em JSON.
 ${text ? `\nTEXTO DO TREINO:\n${text}\n` : ""}
-EXERCÍCIOS DO BANCO (use estes IDs exatos sempre que possível):
-${availableExercises}
-
 INSTRUÇÕES:
-- Identifique label, dia(s) da semana e blocos com exercícios
-- Para cada exercício, mapeie para o ID mais próximo do banco acima
-- Se não houver correspondência, crie um ID descritivo em kebab-case (ex: "agachamento-smith")
-- Séries/reps: use os valores do treino ou padrão "3"/"10-12"
+- Identifique label (nome do treino), dia(s) da semana e blocos com exercícios, na ordem em que aparecem
+- Para cada exercício, "name" deve ser o nome EXATAMENTE como está escrito na ficha (corrija apenas erros óbvios de OCR). NÃO substitua por sinônimos nem por nomes "padronizados"
+- Inclua variações relevantes no nome (ex: "unilateral", "no smith", "com halteres", "isométrico") quando constarem na ficha
+- Séries/reps: use os valores da ficha; se ausentes, "3" e "10-12". Tempo/isometria vai em "r" (ex: "30s")
+- Se não houver blocos explícitos, use um único bloco "Bloco I"
 
 Retorne APENAS JSON válido (sem texto extra):
-{"label":"Nome do Treino","dia":"Ter/Sex","blocos":[{"nome":"Bloco I — Descrição","exercises":[{"id":"id-exato","s":"3","r":"12"}]}]}`;
+{"label":"Nome do Treino","dia":"Ter/Sex","blocos":[{"nome":"Bloco I — Descrição","exercises":[{"name":"Nome como na ficha","s":"3","r":"12"}]}]}`;
 
     const messageContent = image
       ? [

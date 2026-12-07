@@ -52,7 +52,7 @@ treino-app/
 ## Comandos de desenvolvimento
 
 ```bash
-npm run install:all   # Instala deps em todos os diretorios
+npm run install:all   # Instala deps em todos os diretorios (api/ inclui sharp, usado pelo backend local via api/_lib)
 npm run dev           # Inicia backend (3001) + frontend (5173) simultaneamente
 npm run build         # Build do frontend para producao
 npm run start         # Inicia apenas o backend
@@ -64,8 +64,7 @@ npm run start         # Inicia apenas o backend
 # backend/.env (desenvolvimento local)
 ANTHROPIC_API_KEY=sk-ant-...
 DATABASE_URL=postgresql://...         # Neon DB (opcional — app funciona offline sem ele)
-GOOGLE_API_KEY=...                    # Google Custom Search + YouTube (imagens/videos)
-GOOGLE_CSE_ID=...                     # Google Custom Search Engine ID
+GOOGLE_API_KEY=...                    # YouTube Data API v3 (videos + frames usados como imagens)
 FRONTEND_ORIGIN=http://localhost:5173 # CORS
 ```
 
@@ -78,7 +77,7 @@ No Vercel, configurar as mesmas variaveis em Environment Variables.
 | GET | `/api/health` | Health check + status da API key |
 | POST | `/api/ai` | Chamada Claude generica |
 | POST | `/api/ai/search` | Claude com web_search (busca de imagens) |
-| POST | `/api/images/exercise` | Busca imagens via Google + YouTube (PT-BR) |
+| POST | `/api/images/exercise` | Videos YouTube validados por Claude (correspondencia ao exercicio) + oEmbed; imagens = quadros desses videos (storyboards do YouTube via `api/_lib/storyboards.js` + `sharp`, ou frames fixos hq1-3 como fallback), cada quadro validado por visao (Claude Haiku) quanto a mostrar a execucao e classificado por fase inicio/meio/fim — `api/_lib/exerciseMedia.js`, compartilhado pelos dois backends. Google Custom Search nao e usado: API fechada a novos clientes e desligada em 01/01/2027 |
 | POST | `/api/treinos/update` | Atualiza treinos A e B via IA com feedback |
 | POST | `/api/treinos/extra` | Gera treino extra ad-hoc via IA |
 | GET | `/api/calendar` | Le marcacoes do calendario (Neon DB) |
@@ -103,6 +102,16 @@ No Vercel, configurar as mesmas variaveis em Environment Variables.
 - A e B DEVEM trabalhar grupos musculares DIFERENTES dos de PA/PB
 - A e B tambem devem ser diferentes entre si
 - Treino Extra evita exercicios ja presentes em A/B/PA/PB
+
+### Importacao de treino do personal (foto/texto)
+Fluxo em `ManagePersonalModal` + `lib/exerciseImport.js`:
+1. `POST /api/treinos/parse-personal` extrai a ficha e devolve os nomes **exatamente como o personal escreveu** (nao mapeia para o banco)
+2. `matchExercise` compara cada nome com o banco de forma deterministica (tokens normalizados + bigramas):
+   - score >= 0.85 e sem ambiguidade → casa sozinho
+   - 0.4 a 0.85 (ou ambiguo) → **duvida**: o app pergunta ao usuario (candidatos + busca manual)
+   - < 0.4 → **novo**
+3. Ao confirmar, cada exercicio novo e pesquisado via `createExerciseWithAI` (Claude Sonnet + web_search), recebe video/imagens de `/api/images/exercise` e e incluido no banco (`userAdded`, `source:"personal-import"`) antes de montar o treino
+Regra: NUNCA substituir um exercicio do personal por um "parecido" sem confirmacao do usuario.
 
 ### Estrutura de treino
 ```js

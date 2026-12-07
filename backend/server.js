@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import Anthropic from "@anthropic-ai/sdk";
 import dotenv from "dotenv";
+import { findExerciseMedia } from "../api/_lib/exerciseMedia.js";
 
 dotenv.config();
 
@@ -85,88 +86,18 @@ app.post("/api/ai/search", async (req, res) => {
   }
 });
 
-// ─── BUSCA DE IMAGENS — Pexels + Unsplash + Wger fallback ───────────────────
+// ─── BUSCA DE IMAGENS E VÍDEOS — módulo compartilhado (api/_lib/exerciseMedia.js) ──
 app.post("/api/images/exercise", async (req, res) => {
-  const { exId, exName, muscles = [], category = "" } = req.body;
-
-  if (!exName) {
-    return res.status(400).json({ error: "Campo 'exName' obrigatório" });
-  }
-
-  // 1. Gera termos de busca em inglês via Claude
-  let searchTerms = [];
+  const { exName, muscles = [], category = "" } = req.body;
+  if (!exName) return res.status(400).json({ error: "Campo 'exName' obrigatório" });
   try {
-    const termResp = await anthropic.messages.create({
-      model: "claude-haiku-4-5-20251001",
-      max_tokens: 150,
-      messages: [{
-        role: "user",
-        content: `Exercise name in Portuguese: "${exName}". Muscles: ${muscles.join(", ")}. Category: ${category}.
-Return ONLY a JSON array with 3 English search terms for finding photos of people performing this exercise in a gym:
-["term 1","term 2","term 3"]
-Terms should be specific and include body part + movement type. Example: ["lat pulldown exercise","cable pulldown gym","pull down back exercise"]`
-      }]
-    });
-    const termTxt = termResp.content.filter(b=>b.type==="text").map(b=>b.text).join("");
-    const s = termTxt.indexOf("["), e = termTxt.lastIndexOf("]");
-    if (s !== -1) searchTerms = JSON.parse(termTxt.slice(s, e+1));
-  } catch(e) {
-    searchTerms = [exName + " exercise", exName + " gym form"];
+    const out = await findExerciseMedia(anthropic, { exName, muscles, category });
+    console.log(`[/api/images/exercise] ${exName}: ${out.images.length} imagens, ${out.videos.length} vídeos${out.validated ? " (validados)" : ""}${out.warning ? ` — ${out.warning}` : ""}`);
+    res.json(out);
+  } catch (err) {
+    console.error("[/api/images/exercise]", err.message);
+    res.status(500).json({ error: err.message });
   }
-
-  const allUrls = [];
-
-  // 2. Pexels API
-  if (process.env.PEXELS_API_KEY) {
-    for (const term of searchTerms.slice(0,2)) {
-      try {
-        const pr = await fetch(`https://api.pexels.com/v1/search?query=${encodeURIComponent(term)}&per_page=4&orientation=landscape`, {
-          headers: { Authorization: process.env.PEXELS_API_KEY }
-        });
-        const pd = await pr.json();
-        (pd.photos||[]).forEach(p => allUrls.push({ url: p.src.large || p.src.original, thumb: p.src.small, source: "Pexels" }));
-      } catch {}
-      if (allUrls.length >= 4) break;
-    }
-  }
-
-  // 3. Unsplash API
-  if (allUrls.length < 4 && process.env.UNSPLASH_ACCESS_KEY) {
-    for (const term of searchTerms.slice(0,2)) {
-      try {
-        const ur = await fetch(`https://api.unsplash.com/search/photos?query=${encodeURIComponent(term)}&per_page=4&orientation=landscape`, {
-          headers: { Authorization: `Client-ID ${process.env.UNSPLASH_ACCESS_KEY}` }
-        });
-        const ud = await ur.json();
-        (ud.results||[]).forEach(p => allUrls.push({ url: p.urls.regular, thumb: p.urls.thumb, source: "Unsplash" }));
-      } catch {}
-      if (allUrls.length >= 4) break;
-    }
-  }
-
-  // 4. Wger exercise database (no key needed, exercise-specific images)
-  if (allUrls.length < 2) {
-    try {
-      const wQuery = searchTerms[0] || exName;
-      const wr = await fetch(`https://wger.de/api/v2/exercise/?format=json&language=2&term=${encodeURIComponent(wQuery)}&limit=5`);
-      const wd = await wr.json();
-      for (const ex of (wd.results||[]).slice(0,3)) {
-        if (ex.id) {
-          const imgr = await fetch(`https://wger.de/api/v2/exerciseimage/?format=json&exercise_base=${ex.id}`);
-          const imgd = await imgr.json();
-          (imgd.results||[]).forEach(img => allUrls.push({ url: img.image, thumb: img.image, source: "Wger" }));
-        }
-      }
-    } catch {}
-  }
-
-  console.log(`[/api/images/exercise] ${exName}: ${allUrls.length} imagens encontradas`);
-  res.json({
-    images: allUrls.slice(0, 9),
-    urls: allUrls.slice(0, 6),
-    terms: searchTerms,
-    nomeBR: exName,
-  });
 });
 
 // ─── Helper: extrair grupos musculares de um treino ────────────────────────
@@ -341,6 +272,44 @@ Retorne APENAS JSON puro, sem markdown:
     }
   } catch (err) {
     console.error("[/api/treinos/extra]", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── PARSE DE TREINO DO PERSONAL (foto ou texto) ─────────────────────────────
+// Devolve os nomes exatamente como na ficha; o matching com o banco é no frontend.
+app.post("/api/treinos/parse-personal", async (req, res) => {
+  const { image, text } = req.body;
+  if (!image && !text) return res.status(400).json({ error: "image ou text obrigatório" });
+
+  const textPrompt = `Analise o treino abaixo (ficha de personal trainer) e extraia sua estrutura completa em JSON.
+${text ? `\nTEXTO DO TREINO:\n${text}\n` : ""}
+INSTRUÇÕES:
+- Identifique label (nome do treino), dia(s) da semana e blocos com exercícios, na ordem em que aparecem
+- Para cada exercício, "name" deve ser o nome EXATAMENTE como está escrito na ficha (corrija apenas erros óbvios de OCR). NÃO substitua por sinônimos nem por nomes "padronizados"
+- Inclua variações relevantes no nome (ex: "unilateral", "no smith", "com halteres", "isométrico") quando constarem na ficha
+- Séries/reps: use os valores da ficha; se ausentes, "3" e "10-12". Tempo/isometria vai em "r" (ex: "30s")
+- Se não houver blocos explícitos, use um único bloco "Bloco I"
+
+Retorne APENAS JSON válido (sem texto extra):
+{"label":"Nome do Treino","dia":"Ter/Sex","blocos":[{"nome":"Bloco I — Descrição","exercises":[{"name":"Nome como na ficha","s":"3","r":"12"}]}]}`;
+
+  const messageContent = image
+    ? [
+        { type: "image", source: { type: "base64", media_type: image.split(";")[0].split(":")[1], data: image.split(",")[1] } },
+        { type: "text", text: textPrompt }
+      ]
+    : textPrompt;
+
+  try {
+    const r = await anthropic.messages.create({ model: "claude-sonnet-4-6", max_tokens: 3000, messages: [{ role: "user", content: messageContent }] });
+    const txt = r.content.filter(b => b.type === "text").map(b => b.text).join("");
+    const s = txt.indexOf("{"), e = txt.lastIndexOf("}");
+    if (s === -1) return res.json({ text: txt, parsed: null });
+    try { return res.json({ text: txt, parsed: JSON.parse(txt.slice(s, e + 1)) }); }
+    catch { return res.json({ text: txt, parsed: null }); }
+  } catch (err) {
+    console.error("[/api/treinos/parse-personal]", err.message);
     res.status(500).json({ error: err.message });
   }
 });

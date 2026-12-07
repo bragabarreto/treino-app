@@ -1,5 +1,6 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useMemo } from "react";
 import EditPersonalWorkoutModal from "./EditPersonalWorkoutModal";
+import { matchExercise, createExerciseWithAI, uniqueExerciseId } from "../../lib/exerciseImport";
 
 const P_COLORS = { PA:"#a855f7", PB:"#ec4899", PC:"#06b6d4", PD:"#f59e0b", PE:"#10b981", PF:"#f97316" };
 const getPColor = (k) => P_COLORS[k] || "#a855f7";
@@ -18,7 +19,7 @@ const EMPTY_TREINO = (key) => ({
   blocos: [{ nome: "Bloco I", exercises: [] }],
 });
 
-export default function ManagePersonalModal({ allTreinos, exDb, onSave, onClose }) {
+export default function ManagePersonalModal({ allTreinos, exDb, onAddExercise, onSave, onClose }) {
   const [workouts, setWorkouts] = useState(() =>
     Object.entries(allTreinos)
       .filter(([k]) => k.startsWith("P"))
@@ -34,6 +35,9 @@ export default function ManagePersonalModal({ allTreinos, exDb, onSave, onClose 
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState("");
   const [importPreview, setImportPreview] = useState(null);
+  const [resolutions, setResolutions] = useState({}); // "bi-ei" → { mode: "db"|"new"|null, id, auto, match }
+  const [rowSearch, setRowSearch] = useState(null);   // { key, q } — busca manual numa linha
+  const [creating, setCreating] = useState(null);     // { done, total, name } — progresso da criação via IA
   const [changed, setChanged] = useState(false);
   const importFileRef = useRef();
 
@@ -80,11 +84,22 @@ export default function ManagePersonalModal({ allTreinos, exDb, onSave, onClose 
       const res = await fetch("/api/treinos/parse-personal", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ image: importImage || null, text: importText.trim() || null, exerciseDb: exDb }),
+        body: JSON.stringify({ image: importImage || null, text: importText.trim() || null }),
       });
       const data = await res.json();
       if (data.error) throw new Error(data.error);
-      if (!data.parsed) throw new Error("Não consegui extrair o treino. Tente adicionar mais detalhes.");
+      if (!data.parsed?.blocos?.length) throw new Error("Não consegui extrair o treino. Tente adicionar mais detalhes.");
+      // Matching determinístico com o banco: só casa sozinho em coincidência quase total
+      const res0 = {};
+      data.parsed.blocos.forEach((bl, bi) => (bl.exercises || []).forEach((ex, ei) => {
+        const m = matchExercise(ex.name || ex.id || "", exDb);
+        res0[`${bi}-${ei}`] =
+          m.status === "match" ? { mode: "db", id: m.best.id, auto: true, match: m } :
+          m.status === "new"   ? { mode: "new", match: m } :
+                                 { mode: null, match: m };
+      }));
+      setResolutions(res0);
+      setRowSearch(null);
       setImportPreview(data.parsed);
     } catch (e) {
       setImportError(e.message);
@@ -92,20 +107,65 @@ export default function ManagePersonalModal({ allTreinos, exDb, onSave, onClose 
     setImporting(false);
   }
 
-  function confirmImport() {
-    if (!importPreview || !newKey) return;
-    updateWorkout(newKey, { ...importPreview, color: getPColor(newKey) });
-    setView("list");
-    setImportPreview(null);
-    setNewKey(null);
+  function resolve(key, patch) {
+    setResolutions(p => ({ ...p, [key]: { ...p[key], ...patch } }));
+    setRowSearch(null);
   }
 
-  function editImport() {
-    if (!importPreview || !newKey) return;
-    setWorkouts(p => ({ ...p, [newKey]: { ...importPreview, color: getPColor(newKey), _edited: true } }));
-    setEditingKey(newKey);
-    setView("edit");
+  const allResolved = useMemo(() => Object.values(resolutions).every(r => r.mode), [resolutions]);
+  const newCount = useMemo(() => Object.values(resolutions).filter(r => r.mode === "new").length, [resolutions]);
+
+  const rowSearchResults = useMemo(() => {
+    const q = rowSearch?.q?.trim().toLowerCase();
+    if (!q) return [];
+    return Object.entries(exDb)
+      .filter(([, ex]) => ex.name?.toLowerCase().includes(q) || (ex.muscles || []).some(m => m.toLowerCase().includes(q)))
+      .slice(0, 8);
+  }, [rowSearch, exDb]);
+
+  // Cria no banco (via IA) os exercícios marcados como novos e monta o treino final com IDs
+  async function finalizeImport(goEdit) {
+    if (!importPreview || !newKey || !allResolved || creating) return;
+    const dbLocal = { ...exDb };
+    const newKeys = Object.entries(resolutions).filter(([, r]) => r.mode === "new" && !r.id).map(([k]) => k);
+    const errors = [];
+    const createdIds = {}; // key → id dos exercícios criados agora
+    let done = 0;
+    for (const key of newKeys) {
+      const [bi, ei] = key.split("-").map(Number);
+      const bl = importPreview.blocos[bi];
+      const ex = bl.exercises[ei];
+      setCreating({ done, total: newKeys.length, name: ex.name });
+      let created;
+      try {
+        created = await createExerciseWithAI(ex.name, { bloco: bl.nome, label: importPreview.label }, dbLocal);
+      } catch (e) {
+        errors.push(`${ex.name}: ${e.message}`);
+        // Fallback: registra o exercício com o nome do personal, sem descrição (pode enriquecer depois)
+        created = { id: uniqueExerciseId(ex.name, dbLocal), data: { name: ex.name, category: "", equipment: "", muscles: [], description: "", steps: [], tips: [], images: [], userAdded: true, source: "personal-import", originalName: ex.name } };
+      }
+      dbLocal[created.id] = created.data;
+      onAddExercise?.(created.id, created.data);
+      createdIds[key] = created.id;
+      done++;
+    }
+    setCreating(null);
+
+    const treino = {
+      label: importPreview.label,
+      dia: importPreview.dia || "",
+      color: getPColor(newKey),
+      blocos: importPreview.blocos.map((bl, bi) => ({
+        nome: bl.nome,
+        exercises: (bl.exercises || []).map((ex, ei) => ({ id: createdIds[`${bi}-${ei}`] || resolutions[`${bi}-${ei}`].id, s: ex.s || "3", r: ex.r || "10-12" })),
+      })),
+    };
+    updateWorkout(newKey, treino);
+    if (errors.length) setImportError(`Treino salvo. ${errors.length} exercício(s) ficaram sem descrição (falha na IA): ${errors.join("; ")}`);
     setImportPreview(null);
+    setResolutions({});
+    if (goEdit) { setEditingKey(newKey); setView("edit"); }
+    else { setView("list"); setNewKey(null); }
   }
 
   function addBlank() {
@@ -283,28 +343,114 @@ export default function ManagePersonalModal({ allTreinos, exDb, onSave, onClose 
             ) : (
               <div>
                 <div style={{ background:"rgba(34,197,94,.05)",border:"1px solid rgba(34,197,94,.2)",borderRadius:12,padding:14,marginBottom:12 }}>
-                  <div style={{ fontSize:".58rem",fontWeight:900,letterSpacing:2,color:"#34d399",marginBottom:8 }}>TREINO IDENTIFICADO</div>
+                  <div style={{ fontSize:".58rem",fontWeight:900,letterSpacing:2,color:"#34d399",marginBottom:6 }}>TREINO IDENTIFICADO — CONFIRA OS EXERCÍCIOS</div>
                   <div style={{ color:"#f0f0f8",fontWeight:800,fontSize:".85rem",marginBottom:2 }}>{importPreview.label}</div>
-                  {importPreview.dia && <div style={{ color:"#4b5563",fontSize:".7rem",marginBottom:10 }}>{importPreview.dia}</div>}
+                  {importPreview.dia && <div style={{ color:"#4b5563",fontSize:".7rem",marginBottom:6 }}>{importPreview.dia}</div>}
+                  <div style={{ fontSize:".64rem",color:"#6b7280",lineHeight:1.5,marginBottom:10 }}>
+                    <span style={{ color:"#34d399" }}>✓</span> no banco &nbsp;·&nbsp; <span style={{ color:"#fbbf24" }}>?</span> em dúvida — confirme &nbsp;·&nbsp; <span style={{ color:"#60a5fa" }}>+</span> novo — a IA pesquisa e inclui no banco
+                  </div>
+
                   {importPreview.blocos?.map((bl, bi) => (
-                    <div key={bi} style={{ fontSize:".7rem",color:"#6b7280",lineHeight:1.7 }}>
-                      <span style={{ fontWeight:700,color:"#9ca3af" }}>{bl.nome}: </span>
-                      {bl.exercises?.map(e => exDb[e.id]?.name || e.id).join(", ")}
+                    <div key={bi} style={{ marginBottom:10 }}>
+                      <div style={{ fontSize:".66rem",fontWeight:800,color:"#9ca3af",marginBottom:4 }}>{bl.nome}</div>
+                      {(bl.exercises || []).map((ex, ei) => {
+                        const key = `${bi}-${ei}`;
+                        const r = resolutions[key] || {};
+                        const status = r.mode === "db" ? "db" : r.mode === "new" ? "new" : "doubt";
+                        const sColor = status === "db" ? "#34d399" : status === "new" ? "#60a5fa" : "#fbbf24";
+                        const isSearching = rowSearch?.key === key;
+                        return (
+                          <div key={key} style={{ background:"#111118",border:`1px solid ${sColor}33`,borderLeft:`3px solid ${sColor}`,borderRadius:9,padding:"8px 10px",marginBottom:5 }}>
+                            <div style={{ display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:8 }}>
+                              <span style={{ color:"#f0f0f8",fontWeight:700,fontSize:".76rem" }}>{ex.name}</span>
+                              <span style={{ color:"#4b5563",fontSize:".65rem",whiteSpace:"nowrap" }}>{ex.s}×{ex.r}</span>
+                            </div>
+
+                            {status === "db" && (
+                              <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginTop:3 }}>
+                                <span style={{ fontSize:".68rem",color:"#34d399" }}>✓ {exDb[r.id]?.name || r.id}{r.auto ? "" : " (escolhido)"}</span>
+                                <button onClick={() => setRowSearch(isSearching ? null : { key, q: "" })}
+                                  style={{ background:"none",border:"none",color:"#6b7280",cursor:"pointer",fontSize:".64rem",padding:0 }}>Trocar</button>
+                              </div>
+                            )}
+
+                            {status === "doubt" && (
+                              <div style={{ marginTop:5 }}>
+                                <div style={{ fontSize:".66rem",color:"#fbbf24",marginBottom:5 }}>? É o mesmo exercício que algum destes?</div>
+                                <div style={{ display:"flex",flexWrap:"wrap",gap:4 }}>
+                                  {(r.match?.candidates || []).slice(0,3).map(c => (
+                                    <button key={c.id} onClick={() => resolve(key, { mode:"db", id:c.id, auto:false })}
+                                      style={{ background:"rgba(251,191,36,.08)",border:"1px solid rgba(251,191,36,.3)",borderRadius:7,color:"#fcd34d",padding:"4px 8px",cursor:"pointer",fontSize:".66rem",fontWeight:700 }}>
+                                      Sim: {c.name}
+                                    </button>
+                                  ))}
+                                  <button onClick={() => resolve(key, { mode:"new" })}
+                                    style={{ background:"rgba(59,130,246,.08)",border:"1px solid rgba(59,130,246,.3)",borderRadius:7,color:"#60a5fa",padding:"4px 8px",cursor:"pointer",fontSize:".66rem",fontWeight:700 }}>
+                                    + Não, é novo
+                                  </button>
+                                  <button onClick={() => setRowSearch(isSearching ? null : { key, q: "" })}
+                                    style={{ background:"none",border:"1px solid #2a2a3a",borderRadius:7,color:"#6b7280",padding:"4px 8px",cursor:"pointer",fontSize:".66rem" }}>
+                                    Buscar outro
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {status === "new" && (
+                              <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginTop:3 }}>
+                                <span style={{ fontSize:".68rem",color:"#60a5fa" }}>+ Novo — será pesquisado pela IA e incluído no banco</span>
+                                <button onClick={() => setRowSearch(isSearching ? null : { key, q: "" })}
+                                  style={{ background:"none",border:"none",color:"#6b7280",cursor:"pointer",fontSize:".64rem",padding:0,whiteSpace:"nowrap" }}>Já existe?</button>
+                              </div>
+                            )}
+
+                            {isSearching && (
+                              <div style={{ marginTop:6 }}>
+                                <input autoFocus value={rowSearch.q} onChange={e => setRowSearch({ key, q: e.target.value })}
+                                  placeholder="Buscar no banco de exercícios..."
+                                  onKeyDown={e => { if (e.key === "Escape") setRowSearch(null); }}
+                                  style={{ width:"100%",background:"#1a1a24",border:"1px solid #3b82f655",borderRadius:7,padding:"6px 9px",color:"#f0f0f8",fontSize:".74rem",outline:"none" }} />
+                                {rowSearchResults.map(([id, dbEx]) => (
+                                  <button key={id} onClick={() => resolve(key, { mode:"db", id, auto:false })}
+                                    style={{ display:"block",width:"100%",background:"transparent",border:"none",borderBottom:"1px solid #1a1a24",padding:"5px 6px",cursor:"pointer",textAlign:"left",color:"#c9ced6",fontSize:".72rem" }}>
+                                    <span style={{ fontWeight:700 }}>{dbEx.name}</span>
+                                    {dbEx.muscles?.length > 0 && <span style={{ color:"#6b7280",marginLeft:6,fontSize:".62rem" }}>{dbEx.muscles.slice(0,3).join(", ")}</span>}
+                                  </button>
+                                ))}
+                                {rowSearch.q.trim() && rowSearchResults.length === 0 && (
+                                  <div style={{ padding:"6px",color:"#4b5563",fontSize:".68rem" }}>Nenhum encontrado — mantenha como novo</div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   ))}
                 </div>
+
+                {creating && (
+                  <div style={{ display:"flex",alignItems:"center",gap:10,color:"#60a5fa",fontSize:".74rem",padding:"6px 0 10px" }}>
+                    <div style={{ width:16,height:16,border:"2px solid rgba(59,130,246,.3)",borderTopColor:"#3b82f6",borderRadius:"50%",animation:"spin .7s linear infinite",flexShrink:0 }} />
+                    Pesquisando e incluindo no banco ({creating.done + 1}/{creating.total}): <b>{creating.name}</b>
+                  </div>
+                )}
+                {!allResolved && !creating && (
+                  <div style={{ fontSize:".68rem",color:"#fbbf24",marginBottom:8 }}>Resolva os itens em dúvida (?) para continuar.</div>
+                )}
+
                 <div style={{ display:"flex",gap:6 }}>
-                  <button onClick={() => setImportPreview(null)}
+                  <button onClick={() => { setImportPreview(null); setResolutions({}); }} disabled={!!creating}
                     style={{ flex:1,padding:10,borderRadius:11,border:"1px solid #2a2a3a",background:"#1a1a24",color:"#6b7280",fontWeight:800,cursor:"pointer",fontSize:".74rem" }}>
                     Reanalisar
                   </button>
-                  <button onClick={editImport}
-                    style={{ flex:1,padding:10,borderRadius:11,border:"1px solid #3b82f630",background:"rgba(59,130,246,.08)",color:"#60a5fa",fontWeight:800,cursor:"pointer",fontSize:".74rem" }}>
+                  <button onClick={() => finalizeImport(true)} disabled={!allResolved || !!creating}
+                    style={{ flex:1,padding:10,borderRadius:11,border:"1px solid #3b82f630",background:"rgba(59,130,246,.08)",color: allResolved ? "#60a5fa" : "#374151",fontWeight:800,cursor: allResolved ? "pointer" : "default",fontSize:".74rem" }}>
                     Editar
                   </button>
-                  <button onClick={confirmImport}
-                    style={{ flex:1,padding:10,borderRadius:11,border:"none",background:"#22c55e",color:"#fff",fontWeight:900,cursor:"pointer",fontSize:".74rem" }}>
-                    Confirmar
+                  <button onClick={() => finalizeImport(false)} disabled={!allResolved || !!creating}
+                    style={{ flex:1,padding:10,borderRadius:11,border:"none",background: allResolved ? "#22c55e" : "#1a1a24",color: allResolved ? "#fff" : "#4b5563",fontWeight:900,cursor: allResolved ? "pointer" : "default",fontSize:".74rem" }}>
+                    {newCount ? `Confirmar (+${newCount} no banco)` : "Confirmar"}
                   </button>
                 </div>
               </div>

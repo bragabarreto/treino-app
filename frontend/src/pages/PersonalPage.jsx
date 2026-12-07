@@ -10,7 +10,7 @@ const ROMAN = ["I","II","III","IV","V"];
 
 export default function PersonalPage() {
   const {
-    allTreinos, setAllTreinos, exDb,
+    allTreinos, setAllTreinos, exDb, updateEx,
     plogs, setPlogs, pInput, setPInput, pType, setPType,
     fotoData, setFotoData, pLoading, pResult, fileRef, savePersonalLog,
     workoutHistory, archiveWorkout,
@@ -234,6 +234,7 @@ export default function PersonalPage() {
         <ManagePersonalModal
           allTreinos={allTreinos}
           exDb={exDb}
+          onAddExercise={updateEx}
           onSave={handleManageSave}
           onClose={() => setShowManage(false)}
         />

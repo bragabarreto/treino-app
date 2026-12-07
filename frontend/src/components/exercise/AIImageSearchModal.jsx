@@ -31,7 +31,7 @@ export default function AIImageSearchModal({ exId, exName, exDb: exDbProp, curre
       const imgs = (d.images || d.urls || []).map(i => typeof i === "string" ? { url: i, thumb: i, source: "web" } : i).filter(i => i.url);
       const vids = (d.videos || []).filter(v => v.videoId);
 
-      if (!imgs.length && !vids.length) throw new Error("Nenhum resultado. Verifique GOOGLE_API_KEY e GOOGLE_CSE_ID no Vercel.");
+      if (!imgs.length && !vids.length) throw new Error(d.warning ? `Nenhum resultado — ${d.warning}` : "Nenhum resultado. Verifique GOOGLE_API_KEY no Vercel.");
 
       setImages(imgs);
       setVideos(vids);
@@ -68,8 +68,8 @@ export default function AIImageSearchModal({ exId, exName, exDb: exDbProp, curre
         {loading && (
           <div style={{textAlign:"center",padding:"36px 0",color:"#60a5fa"}}>
             <div style={{width:40,height:40,border:"3px solid rgba(59,130,246,.2)",borderTopColor:"#3b82f6",borderRadius:"50%",animation:"spin .8s linear infinite",margin:"0 auto 14px"}} />
-            <p style={{fontSize:".85rem",margin:0,fontWeight:700}}>Buscando no Google Brasil…</p>
-            <p style={{fontSize:".72rem",color:"#6b7280",margin:"5px 0 0"}}>Claude gera termos em português → sites brasileiros de musculação + YouTube</p>
+            <p style={{fontSize:".85rem",margin:0,fontWeight:700}}>Buscando vídeos do exercício…</p>
+            <p style={{fontSize:".72rem",color:"#6b7280",margin:"5px 0 0"}}>Claude gera termos → YouTube (PT-BR e EN) → Claude valida a correspondência → frames dos vídeos</p>
           </div>
         )}
 
@@ -85,7 +85,7 @@ export default function AIImageSearchModal({ exId, exName, exDb: exDbProp, curre
         {images.length > 0 && !loading && (
           <div style={{marginBottom:20}}>
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
-              <p style={{fontSize:".72rem",fontWeight:900,letterSpacing:1.5,color:"#9ca3af",textTransform:"uppercase",margin:0}}>📸 Fotos — escolha a capa do exercício</p>
+              <p style={{fontSize:".72rem",fontWeight:900,letterSpacing:1.5,color:"#9ca3af",textTransform:"uppercase",margin:0}}>📸 Fotos (frames dos vídeos validados) — escolha a capa</p>
               <span style={{fontSize:".65rem",color:selected.length?"#22c55e":"#6b7280"}}>{selected.length} selecionada(s)</span>
             </div>
             <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:7}}>
