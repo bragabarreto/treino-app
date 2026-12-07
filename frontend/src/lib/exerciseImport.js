@@ -102,6 +102,12 @@ const CATEGORIES = "Peito, Costas, Ombros, Bíceps, Tríceps, Antebraço, Pernas
 // Pesquisa o exercício via IA (com web search) e busca mídia. Retorna { id, data }.
 export async function createExerciseWithAI(rawName, context, exDb) {
   const prompt = `Você é personal trainer e fisioterapeuta esportivo brasileiro. O exercício "${rawName}" foi prescrito pelo personal trainer do usuário${context?.bloco ? ` no bloco "${context.bloco}"` : ""}${context?.label ? ` do treino "${context.label}"` : ""}.
+${context?.note ? `\nESCLARECIMENTO DO USUÁRIO sobre este exercício (prevalece sobre qualquer outra leitura): "${context.note}"\n` : ""}${context?.obs ? `Observações gerais da ficha: "${context.obs}"\n` : ""}
+COMO INTERPRETAR O NOME (regras obrigatórias):
+- Leia o nome LITERALMENTE, como se escreve em fichas de academia no Brasil. Não acrescente padrões de movimento que o nome não indica: se não menciona salto, explosão ou pliometria, o exercício NÃO é saltado; "agachamento" é agachar e levantar, "remada" é puxar, "supino" é empurrar deitado.
+- Abreviações usuais: H = halteres, B = barra, unil. = unilateral, alt. = alternado, P.N = pegada neutra, O.H.S = overhead squat (agachamento com carga acima da cabeça), graviton = máquina Gravitron (barra/paralela assistida), MMII = membros inferiores, MMSS = membros superiores.
+- Parênteses e barras descrevem execução ou amplitude, não outro exercício: "(chão/teto)" = a carga vai do chão até acima da cabeça; "(cotovelo/mão)" = alterna o apoio; "10/10" = cada lado.
+- Se ainda assim o nome admitir mais de uma leitura, escolha a mais comum nas academias (nunca a mais exótica) e comece a "description" com "Interpretado como: ..." para o usuário poder corrigir.
 Pesquise na web em fontes especializadas (ACE Fitness, Physio-pedia, NSCA, Hipertrofia.org, Treino Mestre) e descreva ESTE exercício específico — não substitua por outro parecido.
 
 Retorne APENAS JSON válido (sem markdown, sem texto antes ou depois):

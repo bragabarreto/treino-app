@@ -136,14 +136,15 @@ export default function ManagePersonalModal({ allTreinos, exDb, onAddExercise, o
       const bl = importPreview.blocos[bi];
       const ex = bl.exercises[ei];
       setCreating({ done, total: newKeys.length, name: ex.name });
+      const ctx = { bloco: bl.nome, label: importPreview.label, note: resolutions[key]?.note?.trim() || "", obs: importText.trim() };
       let created;
       try {
         try {
-          created = await createExerciseWithAI(ex.name, { bloco: bl.nome, label: importPreview.label }, dbLocal);
+          created = await createExerciseWithAI(ex.name, ctx, dbLocal);
         } catch {
           // Falhas da API costumam ser transitórias (timeout da busca web): uma segunda tentativa após breve pausa
           await new Promise(r => setTimeout(r, 2500));
-          created = await createExerciseWithAI(ex.name, { bloco: bl.nome, label: importPreview.label }, dbLocal);
+          created = await createExerciseWithAI(ex.name, ctx, dbLocal);
         }
       } catch (e) {
         errors.push(`${ex.name}: ${e.message}`);
@@ -408,10 +409,15 @@ export default function ManagePersonalModal({ allTreinos, exDb, onAddExercise, o
                             )}
 
                             {status === "new" && (
-                              <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginTop:3 }}>
-                                <span style={{ fontSize:".68rem",color:"#60a5fa" }}>+ Novo — será pesquisado pela IA e incluído no banco</span>
-                                <button onClick={() => setRowSearch(isSearching ? null : { key, q: "" })}
-                                  style={{ background:"none",border:"none",color:"#6b7280",cursor:"pointer",fontSize:".64rem",padding:0,whiteSpace:"nowrap" }}>Já existe?</button>
+                              <div style={{ marginTop:3 }}>
+                                <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:8 }}>
+                                  <span style={{ fontSize:".68rem",color:"#60a5fa" }}>+ Novo — será pesquisado pela IA e incluído no banco</span>
+                                  <button onClick={() => setRowSearch(isSearching ? null : { key, q: "" })}
+                                    style={{ background:"none",border:"none",color:"#6b7280",cursor:"pointer",fontSize:".64rem",padding:0,whiteSpace:"nowrap" }}>Já existe?</button>
+                                </div>
+                                <input value={r.note || ""} onChange={e => setResolutions(p => ({ ...p, [key]: { ...p[key], note: e.target.value } }))}
+                                  placeholder="Esclarecer para a IA (opcional): como o exercício é feito?"
+                                  style={{ width:"100%",marginTop:5,background:"#0b0b10",border:"1px solid #1e1e2c",borderRadius:7,padding:"5px 8px",color:"#f0f0f8",fontSize:".68rem",outline:"none",boxSizing:"border-box" }} />
                               </div>
                             )}
 
@@ -429,7 +435,13 @@ export default function ManagePersonalModal({ allTreinos, exDb, onAddExercise, o
                                   </button>
                                 ))}
                                 {rowSearch.q.trim() && rowSearchResults.length === 0 && (
-                                  <div style={{ padding:"6px",color:"#4b5563",fontSize:".68rem" }}>Nenhum encontrado — mantenha como novo</div>
+                                  <div style={{ padding:"6px",color:"#4b5563",fontSize:".68rem" }}>Nenhum encontrado</div>
+                                )}
+                                {status !== "new" && (
+                                  <button onClick={() => resolve(key, { mode:"new", id: null, auto:false })}
+                                    style={{ marginTop:5,background:"rgba(59,130,246,.08)",border:"1px solid rgba(59,130,246,.3)",borderRadius:7,color:"#60a5fa",padding:"4px 8px",cursor:"pointer",fontSize:".66rem",fontWeight:700 }}>
+                                    + Não existe no banco: é novo
+                                  </button>
                                 )}
                               </div>
                             )}
