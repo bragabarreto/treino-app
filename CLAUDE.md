@@ -52,7 +52,7 @@ treino-app/
 ## Comandos de desenvolvimento
 
 ```bash
-npm run install:all   # Instala deps em todos os diretorios (api/ inclui sharp, usado pelo backend local via api/_lib)
+npm run install:all   # Instala deps em todos os diretorios
 npm run dev           # Inicia backend (3001) + frontend (5173) simultaneamente
 npm run build         # Build do frontend para producao
 npm run start         # Inicia apenas o backend
@@ -77,7 +77,7 @@ No Vercel, configurar as mesmas variaveis em Environment Variables.
 | GET | `/api/health` | Health check + status da API key |
 | POST | `/api/ai` | Chamada Claude generica |
 | POST | `/api/ai/search` | Claude com web_search (busca de imagens) |
-| POST | `/api/images/exercise` | Videos YouTube validados por Claude (correspondencia ao exercicio) + oEmbed; imagens = quadros desses videos (storyboards do YouTube via `api/_lib/storyboards.js` + `sharp`, ou frames fixos hq1-3 como fallback), cada quadro validado por visao (Claude Haiku) quanto a mostrar a execucao e classificado por fase inicio/meio/fim — `api/_lib/exerciseMedia.js`, compartilhado pelos dois backends. Google Custom Search nao e usado: API fechada a novos clientes e desligada em 01/01/2027 |
+| POST | `/api/images/exercise` | Videos YouTube validados por Claude (correspondencia ao exercicio) + oEmbed; imagens = frames fixos desses videos (hq1-3), cada frame validado por visao (Claude Haiku) quanto a mostrar a execucao e classificado por fase inicio/meio/fim — `api/_lib/exerciseMedia.js`, compartilhado pelos dois backends. Google Custom Search nao e usado: API fechada a novos clientes e desligada em 01/01/2027 |
 | POST | `/api/treinos/update` | Atualiza treinos A e B via IA com feedback |
 | POST | `/api/treinos/extra` | Gera treino extra ad-hoc via IA |
 | GET | `/api/calendar` | Le marcacoes do calendario (Neon DB) |

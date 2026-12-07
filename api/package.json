@@ -4,7 +4,6 @@
   "type": "module",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.54.0",
-    "@neondatabase/serverless": "^0.10.4",
-    "sharp": "^0.33.5"
+    "@neondatabase/serverless": "^0.10.4"
   }
 }

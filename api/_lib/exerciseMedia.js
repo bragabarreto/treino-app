@@ -7,11 +7,12 @@
 //  2. YouTube Data API: consulta PT-BR (regionCode=BR) + consulta EN
 //  3. Claude Haiku pontua cada vídeo (0-10) quanto a mostrar ESTE exercício; descarta os fracos
 //  4. Vídeos aprovados são verificados via YouTube oEmbed (ID real e incorporável)
-//  5. Imagens = quadros reais dos vídeos aprovados. Para cada vídeo, tenta os storyboards do
-//     YouTube (até 12 quadros ao longo do vídeo, ver storyboards.js); sem storyboard utilizável,
-//     usa os 3 frames fixos (hq1/hq2/hq3 a 25/50/75%). Claude Haiku (visão) olha cada quadro e
-//     só aprova os que mostram o exercício sendo EXECUTADO, classificando a fase
-//     (início/meio/fim) para montar a sequência da execução; a capa entra por último
+//  5. Imagens = quadros reais dos vídeos aprovados: os 3 frames fixos que o YouTube gera
+//     (hq1/hq2/hq3, a 25/50/75% da duração). Claude Haiku (visão) olha cada quadro e só
+//     aprova os que mostram o exercício sendo EXECUTADO, classificando a fase
+//     (início/meio/fim) para montar a sequência da execução; a capa entra por último.
+//     (Storyboards do YouTube foram testados e descartados: não são servidos a datacenters
+//     como o Vercel, só funcionavam no dev local.)
 //
 // Por que não há busca de imagens no Google: a Custom Search JSON API foi fechada a novos
 // clientes (projetos sem uso prévio recebem 403 "This project does not have the access...")
@@ -20,12 +21,9 @@
 //
 // Requer: GOOGLE_API_KEY com a YouTube Data API v3 ativada. Sem ela devolve vazio com aviso.
 
-import { extractStoryboardCells } from "./storyboards.js";
-
 const MIN_VIDEO_SCORE = 7;
 const RELAXED_SCORE = 5;
-const FRAMES_PER_VIDEO = 3;   // quantos vídeos aprovados têm quadros avaliados
-const MAX_FRAMES_PER_VIDEO = 4; // quadros aprovados mantidos por vídeo (melhor de cada fase + extras)
+const FRAMES_PER_VIDEO = 4;   // quantos vídeos aprovados têm quadros avaliados
 const MIN_FRAME_SCORE = 8;    // frame precisa mostrar claramente a execução
 const MIN_FRAME_RELAXED = 7;  // usado só se sobrarem menos de 3 frames
 
@@ -153,10 +151,8 @@ async function scoreFrames(anthropic, ex, terms, frames) {
   if (!frames.length) return null;
   const content = [];
   frames.forEach((f, i) => {
-    content.push({ type: "text", text: `F${i + 1} (vídeo: "${f.videoTitle.slice(0, 60)}"${f.t !== undefined ? `, ${f.t}s` : ""})` });
-    content.push({ type: "image", source: f.jpeg
-      ? { type: "base64", media_type: "image/jpeg", data: f.jpeg.toString("base64") }
-      : { type: "url", url: f.url } });
+    content.push({ type: "text", text: `F${i + 1} (vídeo: "${f.videoTitle.slice(0, 60)}")` });
+    content.push({ type: "image", source: { type: "url", url: f.url } });
   });
   content.push({ type: "text", text: `Você é especialista em musculação. As imagens acima são quadros de vídeos sobre o exercício alvo.
 
@@ -215,17 +211,14 @@ export async function findExerciseMedia(anthropic, { exName, muscles = [], categ
   const checks = await Promise.all(top.map(v => verifyVideo(v.videoId)));
   videos = top.filter((_, i) => checks[i]);
 
-  // 5. Imagens: quadros dos melhores vídeos (storyboards ou frames fixos), validados por visão, + capas
+  // 5. Imagens: frames fixos (25/50/75%) dos melhores vídeos, validados por visão, + capas
   const PHASE_ORDER = { inicio: 0, meio: 1, fim: 2 };
   const topVideos = videos.slice(0, FRAMES_PER_VIDEO);
   const hqFrame = (v, name, label) => ({
     url: `https://img.youtube.com/vi/${v.videoId}/${name}.jpg`, source: "YouTube",
     videoTitle: v.title, score: v.score, videoId: v.videoId, label,
   });
-  const storyboards = await Promise.all(topVideos.map(v => extractStoryboardCells(v.videoId)));
-  let candidates = topVideos.flatMap((v, vi) => storyboards[vi]
-    ? storyboards[vi].map(c => ({ jpeg: c.jpeg, t: c.t, source: "YouTube (storyboard)", videoTitle: v.title, score: v.score, videoId: v.videoId }))
-    : ["hq1", "hq2", "hq3"].map((n, k) => hqFrame(v, n, `frame ${k + 1}`)));
+  let candidates = topVideos.flatMap(v => ["hq1", "hq2", "hq3"].map((n, k) => hqFrame(v, n, `frame ${k + 1}`)));
   let framesValidated = false;
   const fScores = await scoreFrames(anthropic, ex, terms, candidates);
   if (fScores) {
@@ -237,29 +230,20 @@ export async function findExerciseMedia(anthropic, { exName, muscles = [], categ
     });
     let kept = scored.filter(f => f.frameScore >= MIN_FRAME_SCORE);
     if (kept.length < 3) kept = scored.filter(f => f.frameScore >= MIN_FRAME_RELAXED);
-    // Por vídeo: o melhor quadro de cada fase, depois os melhores restantes, até MAX_FRAMES_PER_VIDEO
-    candidates = topVideos.flatMap(v => {
-      const mine = kept.filter(f => f.videoId === v.videoId).sort((a, b) => b.frameScore - a.frameScore);
-      const pick = [];
-      for (const fase of ["inicio", "meio", "fim"]) { const f = mine.find(x => x.fase === fase && !pick.includes(x)); if (f) pick.push(f); }
-      for (const f of mine) { if (pick.length >= MAX_FRAMES_PER_VIDEO) break; if (!pick.includes(f)) pick.push(f); }
-      // Sequência da execução: início → meio → fim; empate pelo tempo no vídeo
-      return pick.sort((a, b) => ((PHASE_ORDER[a.fase] ?? 1) - (PHASE_ORDER[b.fase] ?? 1)) || ((a.t ?? 0) - (b.t ?? 0)));
-    });
-  } else {
-    candidates = candidates.filter(f => !f.jpeg).slice(0, 9); // sem visão: só frames fixos (URLs)
+    // Sequência da execução: por vídeo (melhor primeiro), e dentro do vídeo início → meio → fim
+    candidates = topVideos.flatMap(v => kept
+      .filter(f => f.videoId === v.videoId)
+      .sort((a, b) => (PHASE_ORDER[a.fase] ?? 1) - (PHASE_ORDER[b.fase] ?? 1)));
   }
   const toImage = (f) => {
-    const url = f.jpeg ? `data:image/jpeg;base64,${f.jpeg.toString("base64")}` : f.url;
     const label = f.fase || f.label || "";
-    return { url, thumb: url, source: f.source, title: `${f.videoTitle}${label ? ` (${label})` : ""}`, score: f.score, videoId: f.videoId,
-      ...(f.frameScore !== undefined && { frameScore: f.frameScore }), ...(f.fase && { fase: f.fase }), ...(f.t !== undefined && { t: f.t }) };
+    return { url: f.url, thumb: f.url, source: f.source, title: `${f.videoTitle}${label ? ` (${label})` : ""}`, score: f.score, videoId: f.videoId,
+      ...(f.frameScore !== undefined && { frameScore: f.frameScore }), ...(f.fase && { fase: f.fase }) };
   };
   const images = dedupeBy([
     ...candidates.map(toImage),
-    ...videos.map(v => toImage({ ...hqFrame(v, "hqdefault", "capa") })),
+    ...videos.map(v => toImage(hqFrame(v, "hqdefault", "capa"))),
   ], i => i.url).slice(0, 12);
-  const storyboardCount = storyboards.filter(Boolean).length;
 
   return {
     images,
@@ -269,7 +253,6 @@ export async function findExerciseMedia(anthropic, { exName, muscles = [], categ
     nomeBR: terms.nomeBR,
     validated,
     framesValidated,
-    storyboards: storyboardCount,
     ...(errors.length ? { warning: [...new Set(errors)].join(" | ") } : {}),
   };
 }
