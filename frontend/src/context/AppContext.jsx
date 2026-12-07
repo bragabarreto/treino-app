@@ -211,6 +211,11 @@ export function AppProvider({ children }) {
     } catch {}
   }
 
+  // Avulso = qualquer treino registrado que não seja do personal (PA, PB...) nem falta.
+  // Inclui A, B, EX (extra/único) e quaisquer outros avulsos gerados.
+  const isAvulsoMark = (m) => m !== "miss" && !m.startsWith("P");
+  const isPersonalMark = (m) => m.startsWith("P");
+
   function getStats() {
     const days = new Date(calY, calM + 1, 0).getDate();
     let posAvulso = 0, feitosAvulso = 0, feitosPersonal = 0;
@@ -218,8 +223,8 @@ export function AppProvider({ children }) {
       const dow = new Date(calY, calM, d).getDay();
       const mk = marks[`${calY}-${calM}-${d}`] || [];
       if (dow === 1 || dow === 3) posAvulso++;
-      if (mk.includes("A") || mk.includes("B")) feitosAvulso++;
-      if (mk.includes("PA") || mk.includes("PB")) feitosPersonal++;
+      if (mk.some(isAvulsoMark)) feitosAvulso++;
+      if (mk.some(isPersonalMark)) feitosPersonal++;
     }
     const pct = posAvulso > 0 ? Math.round(feitosAvulso / posAvulso * 100) : 0;
     return { posAvulso, feitosAvulso, feitosPersonal, feitosTotal: feitosAvulso + feitosPersonal, pct };
@@ -245,11 +250,9 @@ export function AppProvider({ children }) {
     let possible = 0, completed = 0;
     for (let d = 1; d <= daysInMonth; d++) {
       const dow = new Date(y, m, d).getDay();
-      if (dow === 1 || dow === 3) {
-        possible++;
-        const mk = marks?.[`${y}-${m}-${d}`] || [];
-        if (mk.includes("A") || mk.includes("B")) completed++;
-      }
+      if (dow === 1 || dow === 3) possible++;
+      const mk = marks?.[`${y}-${m}-${d}`] || [];
+      if (mk.some(isAvulsoMark)) completed++;
     }
     const pct = possible > 0 ? (completed / possible) : 0;
     const feedbackKey = `${y}-${m}`;
