@@ -1,11 +1,13 @@
 // ─── Função para obter imagens de um exercício ───────────────────────────────
-// Prioridade: 1. userImages (upload manual) → 2. exDb.images (YouTube thumbnails) → 3. Picsum fallback
+// Prioridade: 1. exDb.images (frames de execução validados) + userImages (fotos do usuário,
+// sem duplicar) → 2. thumbnail do videoId → 3. Picsum fallback
 export function getImagesForEx(exId, userImages, exDb) {
-  // 1. Foto carregada pelo usuário (máxima prioridade)
-  if (userImages?.[exId]?.length) return userImages[exId];
-
-  // 2. Imagens do banco de exercícios (YouTube thumbnails do videoId verificado)
-  if (exDb?.[exId]?.images?.length) return exDb[exId].images;
+  // 1. Frames validados do banco primeiro; fotos do usuário acrescentadas em seguida.
+  // Antes as fotos do usuário substituíam o banco, e buscas automáticas antigas gravadas ali
+  // (capas de outros vídeos) escondiam as imagens revisadas do app.
+  const dbImgs = exDb?.[exId]?.images || [];
+  const usrImgs = userImages?.[exId] || [];
+  if (dbImgs.length || usrImgs.length) return [...new Set([...dbImgs, ...usrImgs])];
 
   // 3. YouTube thumbnail direto do videoId (se images[] não existe mas videoId sim)
   if (exDb?.[exId]?.videoId) {

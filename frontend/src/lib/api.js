@@ -59,23 +59,6 @@ export const EXERCISE_SEARCH_TERMS = {
   "rosca-direta-halter":             ["dumbbell bicep curl exercise","alternating dumbbell curl"],
 };
 
-// ─── BUSCA DE IMAGENS VIA API ─────────────────────────────────────────────────
-export async function searchExerciseImages(exId, exDbRef) {
-  const ex = exDbRef?.[exId] || {};
-  const res = await fetch("/api/images/exercise", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      exId,
-      exName: ex.name || exId.replace(/-/g, " "),
-      muscles: ex.muscles || [],
-      category: ex.category || "",
-    }),
-  });
-  const d = await res.json();
-  return (d.urls || []).map(u => (typeof u === "string" ? u : u.url)).filter(Boolean);
-}
-
 // ─── BUSCA COMPLETA DE MÍDIA (imagens + vídeos) para um exercício ─────────────
 export async function searchExerciseMedia({ exName, muscles = [], category = "" }) {
   const res = await fetch("/api/images/exercise", {
