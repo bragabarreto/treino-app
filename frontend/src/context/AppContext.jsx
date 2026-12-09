@@ -91,8 +91,16 @@ export function AppProvider({ children }) {
       if (cloudData.exdb) setExDb(p => {
         const merged = { ...EXERCISE_DB_DEFAULT };
         for (const [id, data] of Object.entries(cloudData.exdb)) merged[id] = mergeWithDefault(id, data);
-        // Local state on top (highest priority)
-        for (const [id, data] of Object.entries(p)) merged[id] = mergeWithDefault(id, { ...(merged[id] || {}), ...data });
+        // Local state on top (highest priority), mas mídia só se a cópia local tiver alguma:
+        // um exercício criado sem vídeo/imagens (importação com falha de mídia) não pode apagar
+        // a mídia que já foi gravada na nuvem para ele.
+        for (const [id, data] of Object.entries(p)) {
+          const cloud = merged[id] || {};
+          const local = { ...data };
+          if (!local.images?.length && cloud.images?.length) local.images = cloud.images;
+          if (!local.videoId && cloud.videoId) local.videoId = cloud.videoId;
+          merged[id] = mergeWithDefault(id, { ...cloud, ...local });
+        }
         return merged;
       });
       if (cloudData.treinos) setAllTreinos(() => {
