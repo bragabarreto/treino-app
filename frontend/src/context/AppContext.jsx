@@ -81,6 +81,8 @@ export function AppProvider({ children }) {
   const [syncStatus, setSyncStatus] = useState("idle");
   const fileRef = useRef();
   // Impede que o useEffect de persistência sobrescreva o cloud antes do sync inicial
+  // Nenhum efeito abaixo grava na nuvem antes do sync inicial: senão um dispositivo com estado
+  // antigo ou vazio sobrescreve, já na montagem, o que outros dispositivos salvaram.
   const cloudSynced = useRef(false);
 
   // ── Cloud load on mount ──────────────────────────────────────────────────
@@ -164,16 +166,16 @@ export function AppProvider({ children }) {
 
   // ── LocalStorage persistence ─────────────────────────────────────────────
   useEffect(() => LS.set("tm7-marks", marks), [marks]);
-  useEffect(() => { LS.set("tm7-logs", logs); saveUserDataToCloud("logs", logs).catch(()=>{}); }, [logs]);
-  useEffect(() => { LS.set("tm7-exdb", exDb); saveUserDataToCloud("exdb", exDb).catch(()=>{}); }, [exDb]);
+  useEffect(() => { LS.set("tm7-logs", logs); if (cloudSynced.current) saveUserDataToCloud("logs", logs).catch(()=>{}); }, [logs]);
+  useEffect(() => { LS.set("tm7-exdb", exDb); if (cloudSynced.current) saveUserDataToCloud("exdb", exDb).catch(()=>{}); }, [exDb]);
   // userImages: agora sincroniza com nuvem (Cloudinary URLs são pequenas)
-  useEffect(() => { LS.set("tm7-imgs", userImages); saveUserDataToCloud("imgs", userImages).catch(()=>{}); }, [userImages]);
-  useEffect(() => { LS.set("tm7-videos", userVideos); saveUserDataToCloud("videos", userVideos).catch(()=>{}); }, [userVideos]);
+  useEffect(() => { LS.set("tm7-imgs", userImages); if (cloudSynced.current) saveUserDataToCloud("imgs", userImages).catch(()=>{}); }, [userImages]);
+  useEffect(() => { LS.set("tm7-videos", userVideos); if (cloudSynced.current) saveUserDataToCloud("videos", userVideos).catch(()=>{}); }, [userVideos]);
   useEffect(() => { if (allTreinos) { LS.set("tm7-treinos", allTreinos); if (cloudSynced.current) saveUserDataToCloud("treinos", allTreinos).catch(()=>{}); } }, [allTreinos]);
-  useEffect(() => { if (monthFeedback) { LS.set("tm7-feedback", monthFeedback); saveUserDataToCloud("feedback", monthFeedback).catch(()=>{}); } }, [monthFeedback]);
-  useEffect(() => { LS.set("tm7-rotina", rotina); saveUserDataToCloud("rotina", rotina).catch(()=>{}); }, [rotina]);
-  useEffect(() => { LS.set("tm7-plogs", plogs); saveUserDataToCloud("plogs", plogs).catch(()=>{}); }, [plogs]);
-  useEffect(() => { LS.set("tm7-extra", extraTreino); if (extraTreino) saveUserDataToCloud("extra", extraTreino).catch(()=>{}); }, [extraTreino]);
+  useEffect(() => { if (monthFeedback) { LS.set("tm7-feedback", monthFeedback); if (cloudSynced.current) saveUserDataToCloud("feedback", monthFeedback).catch(()=>{}); } }, [monthFeedback]);
+  useEffect(() => { LS.set("tm7-rotina", rotina); if (cloudSynced.current) saveUserDataToCloud("rotina", rotina).catch(()=>{}); }, [rotina]);
+  useEffect(() => { LS.set("tm7-plogs", plogs); if (cloudSynced.current) saveUserDataToCloud("plogs", plogs).catch(()=>{}); }, [plogs]);
+  useEffect(() => { LS.set("tm7-extra", extraTreino); if (cloudSynced.current && extraTreino) saveUserDataToCloud("extra", extraTreino).catch(()=>{}); }, [extraTreino]);
   useEffect(() => { LS.set("tm7-history", workoutHistory); }, [workoutHistory]);
   // Auto-expirar treino extra se não for de hoje
   useEffect(() => {
